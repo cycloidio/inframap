@@ -1,6 +1,7 @@
 package generate_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/spf13/afero"
@@ -143,6 +144,46 @@ func TestFromHCL_Google(t *testing.T) {
 
 		assertEqualGraph(t, eg, g, cfg)
 	})
+}
+
+func TestFromHCL_Google_UnresolvedNetworkTags(t *testing.T) {
+	for _, attr := range []string{"tags", "source_tags", "target_tags"} {
+		t.Run(attr, func(t *testing.T) {
+			const config = `
+variable "tags" {
+  type = list(string)
+}
+
+resource "google_compute_instance" "instance" {
+  tags = %s
+}
+
+resource "google_compute_firewall" "firewall" {
+  direction   = "INGRESS"
+  source_tags = %s
+  target_tags = %s
+}
+`
+			tags := map[string]string{
+				"tags":        `["ssh"]`,
+				"source_tags": `["ssh"]`,
+				"target_tags": `["web"]`,
+			}
+			tags[attr] = "var.tags"
+			src := fmt.Sprintf(config, tags["tags"], tags["source_tags"], tags["target_tags"])
+			fs := afero.NewMemMapFs()
+			require.NoError(t, afero.WriteFile(fs, "main.tf", []byte(src), 0600))
+
+			g, _, err := generate.FromHCL(fs, "main.tf", generate.Options{})
+			require.NoError(t, err)
+			require.NotNil(t, g)
+			if attr == "target_tags" {
+				require.Len(t, g.Edges, 1)
+			} else {
+				require.Empty(t, g.Edges)
+			}
+		})
+	}
 }
 
 func TestFromHCL_Module(t *testing.T) {

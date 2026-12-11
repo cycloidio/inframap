@@ -2,6 +2,7 @@ package google
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/cycloidio/inframap/errcode"
 	"github.com/cycloidio/inframap/provider"
@@ -64,22 +65,10 @@ func (a Provider) ResourceInOutNodes(id, rs string, cfgs map[string]map[string]i
 	if rs == "google_compute_firewall" {
 		if direction, ok := cfg["direction"]; ok {
 			if direction.(string) == "INGRESS" {
-				if tags, ok := cfg["target_tags"].([]interface{}); ok {
-					for _, tag := range tags {
-						tagouts = append(tagouts, tag.(string))
-					}
-				}
-				if tags, ok := cfg["source_tags"].([]interface{}); ok {
-					for _, tag := range tags {
-						tagins = append(tagins, tag.(string))
-					}
-				}
+				tagouts = networkTags(cfg["target_tags"])
+				tagins = networkTags(cfg["source_tags"])
 			} else {
-				if tags, ok := cfg["target_tags"].([]interface{}); ok {
-					for _, tag := range tags {
-						tagins = append(tagins, tag.(string))
-					}
-				}
+				tagins = networkTags(cfg["target_tags"])
 			}
 		}
 	}
@@ -117,18 +106,15 @@ func (a Provider) ResourceInOutNodes(id, rs string, cfgs map[string]map[string]i
 			// we continue
 			continue
 		}
+		tags := networkTags(cfg["tags"])
 		for _, in := range tagins {
-			if tags, ok := cfg["tags"].([]interface{}); ok {
-				if sliceInterfaceContains(tags, in) {
-					ins = append(ins, pvid)
-				}
+			if slices.Contains(tags, in) {
+				ins = append(ins, pvid)
 			}
 		}
 		for _, out := range tagouts {
-			if tags, ok := cfg["tags"].([]interface{}); ok {
-				if sliceInterfaceContains(tags, out) {
-					outs = append(outs, pvid)
-				}
+			if slices.Contains(tags, out) {
+				outs = append(outs, pvid)
 			}
 		}
 	}
@@ -136,13 +122,15 @@ func (a Provider) ResourceInOutNodes(id, rs string, cfgs map[string]map[string]i
 	return ins, outs, nil
 }
 
-func sliceInterfaceContains(is []interface{}, s interface{}) bool {
-	for _, v := range is {
-		if v == s {
-			return true
+func networkTags(value interface{}) []string {
+	values, _ := value.([]interface{})
+	var tags []string
+	for _, value := range values {
+		if tag, ok := value.(string); ok {
+			tags = append(tags, tag)
 		}
 	}
-	return false
+	return tags
 }
 
 // PreProcess will return extra edges to add them to the graph
@@ -173,27 +161,19 @@ func (a Provider) PreProcess(cfg map[string]map[string]interface{}) [][]string {
 
 	// we build the lookup table
 	for id, node := range cfg {
-		if sources, ok := node["source_tags"]; ok {
-			for _, source := range sources.([]interface{}) {
-				fwTags[source.(string)] = append(fwTags[source.(string)], id)
-			}
+		for _, source := range networkTags(node["source_tags"]) {
+			fwTags[source] = append(fwTags[source], id)
 		}
-		if targets, ok := node["target_tags"]; ok {
-			for _, target := range targets.([]interface{}) {
-				fwTags[target.(string)] = append(fwTags[target.(string)], id)
-			}
+		for _, target := range networkTags(node["target_tags"]) {
+			fwTags[target] = append(fwTags[target], id)
 		}
 	}
 
 	// add extra edges for each components with "tags" attributes
 	for id, node := range cfg {
-		if tags, ok := node["tags"]; ok {
-			for _, tag := range tags.([]interface{}) {
-				if fws, ok := fwTags[tag.(string)]; ok {
-					for _, fw := range fws {
-						edges = append(edges, []string{id, fw})
-					}
-				}
+		for _, tag := range networkTags(node["tags"]) {
+			for _, fw := range fwTags[tag] {
+				edges = append(edges, []string{id, fw})
 			}
 		}
 	}
